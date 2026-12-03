@@ -1,0 +1,25 @@
+{
+	"manifest_version": 3,
+	"name": "Zekun Sync Cookie",
+	"short_name": "Zekun SyncCookie",
+	"version": "1.0.0",
+	"author": "Zekun",
+	"description": "Zekun Sync Cookie — 开发环境 Cookie 同步助手：把线上站点的登录态一键同步到本地，解决 localhost 请求无法携带 Cookie 的问题。by Zekun",
+	"icons": {
+		"16": "sources/cookie16.png",
+		"32": "sources/cookie32.png",
+		"48": "sources/cookie48.png",
+		"128": "sources/cookie128.png"
+	},
+	"action": {
+		"default_icon": "sources/cookie48.png",
+		"default_title": "Zekun Sync Cookie — 解决本地开发 localhost 请求无法携带 Cookie 的问题",
+		"default_popup": "index.html"
+	},
+	"permissions": ["storage", "cookies", "tabs", "activeTab"],
+	"host_permissions": ["<all_urls>"],
+	"background": {
+		"service_worker": "background.js",
+		"type": "module"
+	}
+}

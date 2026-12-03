@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="author" content="Zekun" />
+<title>Zekun Sync Cookie · 调用时序图</title>
+<style>
+  :root {
+    --ink: #0f172a;
+    --muted: #64748b;
+    --line: #e2e8f0;
+    --accent: #2563eb;
+    --accent-soft: #eff6ff;
+    --bg: #f8fafc;
+    --card: #ffffff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+  }
+  header {
+    background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 55%, #38bdf8 100%);
+    color: #fff;
+    padding: 44px 24px 36px;
+    text-align: center;
+  }
+  header .badge {
+    display: inline-block;
+    font-size: 12px;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    background: rgba(255,255,255,.16);
+    border: 1px solid rgba(255,255,255,.3);
+    padding: 4px 12px;
+    border-radius: 999px;
+    margin-bottom: 16px;
+  }
+  header h1 { margin: 0 0 8px; font-size: 30px; font-weight: 700; letter-spacing: -.01em; }
+  header p { margin: 0; opacity: .9; font-size: 15px; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 32px 20px 72px; }
+  section {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 26px 26px 20px;
+    margin-bottom: 26px;
+    box-shadow: 0 1px 2px rgba(15,23,42,.04), 0 8px 24px -16px rgba(15,23,42,.18);
+  }
+  h2 {
+    font-size: 19px;
+    margin: 0 0 6px;
+    padding-left: 12px;
+    border-left: 4px solid var(--accent);
+    line-height: 1.35;
+  }
+  .sub { color: var(--muted); font-size: 14px; margin: 0 0 18px 12px; }
+  .mermaid { text-align: center; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 6px; }
+  th, td { border: 1px solid var(--line); padding: 9px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); font-weight: 600; white-space: nowrap; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    background: #f1f5f9;
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: #0f172a;
+  }
+  ol { padding-left: 22px; }
+  ol li { margin-bottom: 8px; font-size: 14.5px; }
+  footer { text-align: center; color: var(--muted); font-size: 13px; padding: 20px; }
+  footer strong { color: var(--accent); }
+  @media (max-width: 640px) {
+    header h1 { font-size: 22px; }
+    section { padding: 18px 14px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="badge">Zekun · Portfolio</div>
+  <h1>Zekun Sync Cookie</h1>
+  <p>开发环境 Cookie 同步助手 — 完整调用时序图</p>
+</header>
+
+<div class="wrap">
+
+  <section>
+    <h2>系统角色</h2>
+    <p class="sub">Popup 与 Service Worker 不直接通信，仅通过 <code>chrome.storage.local</code> 解耦。</p>
+    <table>
+      <tr><th>角色</th><th>实现</th><th>职责</th></tr>
+      <tr><td>User</td><td>浏览器用户</td><td>配置规则、开关同步</td></tr>
+      <tr><td>Popup UI</td><td><code>index.html</code> + Vue 3 + Element Plus</td><td>规则 CRUD 表格</td></tr>
+      <tr><td>Service Worker</td><td><code>background.js</code></td><td>监听 Cookie 变更并镜像</td></tr>
+      <tr><td>chrome.storage.local</td><td><code>isOpenSync</code> / <code>domainList</code> / <code>currentIP</code></td><td>共享状态总线</td></tr>
+      <tr><td>chrome.cookies API</td><td><code>onChanged</code> / <code>getAll</code> / <code>set</code></td><td>读写 Cookie</td></tr>
+      <tr><td>Local Dev Server</td><td><code>http://127.0.0.1:3000</code></td><td>接收 Cookie</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>一、核心链路：Cookie 变更 → 实时同步</h2>
+    <p class="sub">源站登录后产生 Set-Cookie，Service Worker 命中规则即毫秒级镜像到本地。</p>
+    <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant CB as 源站点 (Source Site)
+    participant BR as 浏览器 Cookie Store
+    participant SW as Service Worker (background.js)
+    participant ST as chrome.storage.local
+    participant CK as chrome.cookies API
+    participant LC as 本地开发服务 (127.0.0.1:3000)
+
+    U->>CB: 访问并登录线上站点
+    CB-->>BR: Set-Cookie (SESSIONID 等)
+
+    Note over BR,SW: 浏览器派发全局事件 chrome.cookies.onChanged
+    BR->>SW: onChanged({ cookie, removed })
+
+    alt removed === true（删除事件）
+        SW-->>SW: 直接 return，不做正向同步
+    else 新增 / 修改
+        SW->>ST: get('isOpenSync')
+        ST-->>SW: { isOpenSync: true | undefined }
+
+        alt 总开关关闭
+            SW-->>SW: return（零开销退出）
+        else 已开启
+            SW->>ST: get(['domainList'])
+            ST-->>SW: { domainList: [...] }
+
+            alt 规则表为空
+                SW-->>SW: return
+            else 有规则
+                SW->>SW: domainList.find(item => item.from.includes(cookie.domain))
+                Note right of SW: 域名子串匹配，命中来源站点
+
+                alt 命中规则 且 rule.sync === true
+                    SW->>CK: cookies.set({ url: addProtocol(rule.to), name, path: '/', value })
+                    CK->>LC: 写入 Cookie（Key=Value 镜像）
+                    LC-->>CK: 写入结果
+                    CK-->>SW: Promise<Cookie>
+                    Note over LC: 此后本地请求自动携带该 Cookie
+                else 未命中 / 未勾选同步
+                    SW-->>SW: 跳过，静默结束
+                end
+            end
+        end
+    end
+
+    U->>LC: 本地发起 API 请求
+    LC-->>U: 携带 Session 正常返回业务数据
+    </pre>
+  </section>
+
+  <section>
+    <h2>二、初始化：打开 Popup 面板</h2>
+    <p class="sub">打开面板即完成一次全量补齐，修复后台事件可能遗漏的历史 Cookie。</p>
+    <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant BR as 浏览器工具栏
+    participant PI as index.html
+    participant APP as Vue App (Main.setup)
+    participant ST as chrome.storage.local
+    participant CK as chrome.cookies API
+    participant TAB as chrome.tabs API
+
+    U->>BR: 点击扩展图标
+    BR->>PI: 打开 default_popup
+    PI->>PI: 加载 index.0bd2093c.js + index.1c71ce19.css
+    PI->>APP: createApp(App).mount('#app')
+
+    APP->>ST: get('isOpenSync')
+    ST-->>APP: 同步开关状态
+    APP->>ST: get()（读取全部键）
+    ST-->>APP: { isOpenSync, domainList, currentIP }
+    APP->>APP: 提取 domainList → 渲染 el-table
+
+    alt isOpenSync === true
+        APP->>ST: updateStorage(domainList)
+        APP->>APP: forEach(rule => rule.sync && updateCookie(rule))
+        loop 每条已勾选规则
+            APP->>CK: ① cookies.getAll({ url: rule.from })
+            CK-->>APP: 源站全部 Cookie
+            APP->>APP: ② 逐条 execSetCookie(cookie, rule)
+            APP->>CK: ③ cookies.set({ url: rule.to, name, path: '/', value, storeId: '0' })
+            CK-->>APP: 写入完成
+        end
+    else 总开关关闭
+        APP-->>APP: 仅展示规则
+    end
+
+    APP->>TAB: getCurrentIP(): tabs.query({ active, lastFocusedWindow })
+    TAB-->>APP: 当前标签页 url
+    APP->>APP: 正则匹配 IPv4:端口 → currentIP
+    APP->>ST: set({ currentIP })
+    APP-->>U: 面板渲染完成
+    </pre>
+  </section>
+
+  <section>
+    <h2>三、规则编辑：新增 / 保存 / 复制 / 删除</h2>
+    <p class="sub">双状态设计：<code>list</code> 持久化数据，<code>editing</code> 临时草稿，实现编辑态与展示态分离。</p>
+    <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant UI as Popup 表格
+    participant APP as Main 组件
+    participant FRM as el-form 动态校验
+    participant ST as chrome.storage.local
+    participant CK as chrome.cookies API
+
+    rect rgb(238, 245, 255)
+    Note over U,APP: 新增规则
+    U->>UI: 点击「新增」
+    UI->>APP: handleAdd()
+    APP->>APP: id = max(现有 id) + 1
+    APP->>APP: push({ sync: true, from: 'https://', cookieName: '*', to: 'http://127.0.0.1:3000' })
+    APP->>APP: enterEdit(id) → editing[id] = 副本
+    APP-->>UI: 该行切换为输入框
+    end
+
+    rect rgb(255, 249, 235)
+    Note over U,CK: 保存（含校验）
+    U->>UI: 点击「保存」
+    UI->>APP: handleSave(id)
+    APP->>APP: 若 editing[id] 不存在则 return
+    APP->>FRM: isFormValid(formRef)
+    FRM->>FRM: validateFrom: 来源须为 IPv4[:端口]
+    FRM->>FRM: validateTo: 目标须为纯 IPv4
+    alt 校验通过
+        FRM-->>APP: true
+        APP->>APP: Object.assign(list[id], editing[id]) + delete editing[id]
+        APP->>APP: 去除 from / to 末尾的 '/'
+        APP->>ST: updateStorage(domainList)
+        APP-->>UI: 回到展示态
+    else 校验失败
+        FRM-->>APP: false
+        APP-->>UI: 输入框标红提示
+    end
+    end
+
+    rect rgb(240, 255, 240)
+    Note over U,CK: 切换单条规则开关
+    U->>UI: 拨动 el-switch
+    UI->>APP: handleSyncChange(row)
+    APP->>ST: updateStorage(domainList)
+    APP->>CK: updateCookie({ from, to, cookieName })
+    CK-->>APP: 立即补齐该规则 Cookie
+    end
+
+    rect rgb(255, 240, 245)
+    Note over U,ST: 复制 / 删除
+    U->>UI: 点击「复制」
+    UI->>APP: handleCopy(row)
+    APP->>APP: 深拷贝 → 分配新 id → push → enterEdit
+
+    U->>UI: 点击「删除」→ el-popconfirm 确认
+    UI->>APP: handleRemove(id)
+    APP->>APP: splice(index - 1, 1) + delete editing[id]
+    APP->>ST: updateStorage(domainList)
+    end
+
+    rect rgb(245, 245, 245)
+    Note over U,ST: 撤销编辑
+    U->>UI: 点击「撤销」→ el-popconfirm 确认
+    UI->>APP: handleCancel(id)
+    APP->>APP: delete editing[id]（丢弃草稿）
+    APP-->>UI: 恢复展示态，持久化数据未变
+    end
+    </pre>
+  </section>
+
+  <section>
+    <h2>四、全局状态机</h2>
+    <p class="sub">从安装到本地调试闭环。</p>
+    <pre class="mermaid">
+stateDiagram-v2
+    state "安装（chrome 扩展页加载解压目录）" as 安装
+    state "配置规则" as 配置规则
+    state "开关关闭" as 开关关闭
+    state "开关开启" as 开关开启
+    state "实时同步" as 实时同步
+    state "本地调试" as 本地调试
+
+    [*] --> 安装
+    安装 --> 配置规则: 打开 Popup
+    配置规则 --> 配置规则: 新增 / 编辑 / 复制 / 删除
+    配置规则 --> 开关关闭: 总开关 = false
+    配置规则 --> 开关开启: 总开关 = true
+    开关关闭 --> 开关开启: 拨动开关 → 全量补齐
+    开关开启 --> 实时同步: storage 写入完成
+
+    state 实时同步 {
+        [*] --> 等待变更
+        等待变更 --> 事件派发: 源站 Set-Cookie
+        事件派发 --> 域名匹配: isOpenSync = true
+        域名匹配 --> 写入本地: rule.from.includes(domain) && sync
+        写入本地 --> 等待变更: cookies.set 成功
+    }
+
+    实时同步 --> 本地调试: 本地请求自动携带 Session
+    本地调试 --> [*]
+    </pre>
+  </section>
+
+  <section>
+    <h2>五、关键调用清单</h2>
+    <table>
+      <tr><th>#</th><th>调用</th><th>位置</th><th>说明</th></tr>
+      <tr><td>1</td><td><code>cookies.onChanged.addListener</code></td><td>background.js:11</td><td>全局 Cookie 变更订阅</td></tr>
+      <tr><td>2</td><td><code>storage.local.get('isOpenSync')</code></td><td>background.js:13</td><td>每次事件读开关，即时生效</td></tr>
+      <tr><td>3</td><td><code>find(...includes(cookie.domain))</code></td><td>background.js:18</td><td>子串匹配，覆盖子域名</td></tr>
+      <tr><td>4</td><td><code>cookies.set(...)</code></td><td>background.js:30</td><td>镜像写入，path 固定 '/'</td></tr>
+      <tr><td>5</td><td><code>addProtocol()</code></td><td>background.js:47</td><td>API 要求 url 含协议头</td></tr>
+      <tr><td>6</td><td><code>getStorage / updateStorage</code></td><td>bundle RO()</td><td>storage 读写封装</td></tr>
+      <tr><td>7</td><td><code>updateCookie({from,to,cookieName})</code></td><td>bundle RO()</td><td>'*' 走 getAll，否则单条 get</td></tr>
+      <tr><td>8</td><td><code>execSetCookie()</code></td><td>bundle 回调</td><td>固定 storeId: '0'</td></tr>
+      <tr><td>9</td><td><code>getCurrentIP()</code></td><td>bundle RO()</td><td>正则提取当前页 IP:端口</td></tr>
+      <tr><td>10</td><td><code>isFormValid()</code></td><td>bundle IO()</td><td>Promise 化 el-form validate</td></tr>
+      <tr><td>11</td><td><code>onMounted</code> 首轮同步</td><td>bundle Main.setup</td><td>打开面板即补齐</td></tr>
+      <tr><td>12</td><td><code>watch(isOpenSync)</code></td><td>bundle Main.setup</td><td>开关变更即时落地</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>六、工程要点</h2>
+    <ol>
+      <li><strong>MV3 SW 会休眠</strong>：状态不可放内存，规则全部落 <code>chrome.storage.local</code>；全程无 <code>sendMessage</code>，天然规避监听丢失。</li>
+      <li><strong><code>cookies.set</code> 必须给完整 url</strong>：故有 <code>addProtocol()</code> 兜底。</li>
+      <li><strong><code>removed === true</code> 必须跳过</strong>：否则源站登出会同步清掉本地 Cookie，调试会话中断（原版缺失，本版已补）。</li>
+      <li><strong>子串匹配的取舍</strong>：<code>includes</code> 让规则可覆盖子域，但配置需写全主域避免误匹配。</li>
+      <li><strong>全量补齐的幂等性</strong>：每次打开面板 O(n) 次写入，换来「不丢 Cookie」的可靠性。</li>
+    </ol>
+  </section>
+
+</div>
+
+<footer>Crafted by <strong>Zekun</strong> · Sync Cookie Extension · 2026</footer>
+
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: 'base',
+    themeVariables: {
+      primaryColor: '#eff6ff',
+      primaryTextColor: '#0f172a',
+      primaryBorderColor: '#2563eb',
+      lineColor: '#64748b',
+      secondaryColor: '#f1f5f9',
+      tertiaryColor: '#ffffff',
+      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
+      fontSize: '14px'
+    },
+    sequence: { actorMargin: 42, messageMargin: 34, boxMargin: 8, mirrorActors: false },
+    flowchart: { htmlLabels: true }
+  });
+</script>
+</body>
+</html>
